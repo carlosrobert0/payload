@@ -3,12 +3,14 @@ import type { Connect, Migration } from 'payload'
 
 import { pushDevSchema } from '@payloadcms/drizzle'
 import { assertOperatorHandlerExtensionsInstalled } from '@payloadcms/drizzle/postgres'
-import { sql, VercelPool } from '@vercel/postgres'
+import { createPool, VercelPool } from '@vercel/postgres'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { withReplicas } from 'drizzle-orm/pg-core'
 import pg from 'pg'
 
 import type { VercelPostgresAdapter } from './types.js'
+
+let defaultPool: undefined | VercelPool
 
 export const connect: Connect = async function connect(
   this: VercelPostgresAdapter,
@@ -22,6 +24,10 @@ export const connect: Connect = async function connect(
     const logger = this.logger || false
 
     let client: pg.Pool | VercelPool
+
+    // Drizzle runs a transaction on one dedicated connection only if the client is a `pg.Pool` or
+    // its class name includes "Pool". `VercelPool` is not a `pg.Pool` and minifiers rename it.
+    Object.defineProperty(VercelPool, 'name', { value: 'VercelPool' })
 
     const connectionString = this.poolOptions?.connectionString ?? process.env.POSTGRES_URL
 
@@ -37,7 +43,8 @@ export const connect: Connect = async function connect(
         },
       )
     } else {
-      client = this.poolOptions ? new VercelPool(this.poolOptions) : sql
+      // Not the `sql` export, which is a Proxy that Drizzle does not recognize as a pool
+      client = this.poolOptions ? new VercelPool(this.poolOptions) : (defaultPool ??= createPool())
     }
 
     // Passed the poolOptions if provided,
